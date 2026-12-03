@@ -36,9 +36,39 @@ function validateImage(p,width,height){
  if(![512,1024,2048].includes(max))throw Error('工程处理分辨率无效。');
  const scale=Math.min(1,max/Math.max(v[2],v[3]));
  if(p.processing[0]!==Math.max(1,Math.round(v[2]*scale))||p.processing[1]!==Math.max(1,Math.round(v[3]*scale)))throw Error('工程处理分辨率与裁切设置不一致。');
- if(!['image','pattern'].includes(s.reference)||!['center','corner'].includes(s.origin)||!['0','1'].includes(String(s.lock===true?1:s.lock===false?0:s.lock)))throw Error('工程尺寸设置无效。');
+ if(!['image','pattern'].includes(s.reference)||!['center','corner'].includes(s.origin))throw Error('工程尺寸设置无效。');
  for(const k of ['width','height'])if(!(Number(s[k])>=.000001&&Number(s[k])<=1000000))throw Error('工程实际尺寸无效。');
+ validateSettings(s);
  return p;
 }
-const api={validate,validateImage};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSProject=api;
+const settingsOptions={
+ polarity:['dark','light'],boundaryMode:['unified-region','region','stroke-center'],materialMode:['gray','color'],resolution:['512','1024','2048'],
+ vectorMode:['ransac','potrace','marching','sdf','cadsvg','hybrid','fit','exact'],fitTolerance:['0.8','1.25','1.5','2'],
+ symmetryMode:['auto','observe','off'],reference:['image','pattern'],origin:['center','corner'],entity:['LWPOLYLINE','LINE'],
+ dimensionStep:['1','0.1','0.01','0.001','0.0001','0.00001','0.000001'],
+ codeKind:['pypssfss','dxf','step'],codeGrid:['32','64','128','256','512'],dimensionMode:['selected','all','none']
+};
+const settingsNumbers={cropX:[0,40000000,true],cropY:[0,40000000,true],cropW:[1,40000000,true],cropH:[1,40000000,true],
+ threshold:[0,255,true],drawingStrokeWidth:[1,20,false],colorTolerance:[0,255,true],minPixels:[1,1000000,true],
+ sdfSmoothing:[0,70,true],symmetryThreshold:[85,99,true],width:[.000001,1000000,false],height:[.000001,1000000,false],
+ qaThreshold:[.000001,1000000,false],calLength:[.000001,1000000,false],stepThickness:[.001,1000,false]};
+const settingsBooleans=['lock','guide'];
+function validateSettings(s){
+ for(const [key,value] of Object.entries(s)){
+  if(Object.prototype.hasOwnProperty.call(settingsOptions,key)){if(!settingsOptions[key].includes(String(value)))throw Error('工程设置选项无效：'+key);}
+  else if(Object.prototype.hasOwnProperty.call(settingsNumbers,key)){const [min,max,integer]=settingsNumbers[key],n=Number(value);if(!['string','number'].includes(typeof value)||value===''||!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isInteger(n)))throw Error('工程设置数值无效：'+key);}
+  else if(settingsBooleans.includes(key)){if(typeof value!=='boolean')throw Error('工程开关设置无效：'+key);}
+  else if(key==='metalColor'){if(typeof value!=='string'||!/^#[0-9a-fA-F]{6}$/.test(value))throw Error('工程取色值无效。');}
+  else throw Error('工程包含未知设置：'+key);
+ }
+}
+function reconcile(p,result,core,advanced,redraw){
+ if(p.processing[0]!==result.w||p.processing[1]!==result.h)throw Error('处理分辨率变化');
+ const loops=core.cloneLoops(p.loops);
+ if(!loops.length||loops.some(l=>l.open||l.points.length<3||l.points.length>15000)||!core.checkPixelOverrides(loops,result))throw Error('轮廓不满足闭合或清理约束');
+ const mask=advanced.rasterize(loops,result.w,result.h);
+ if(!mask||String(advanced.maskTopology(mask,result.w,result.h))!==String(advanced.maskTopology(result.mask,result.w,result.h)))throw Error('金属连通或孔洞数量与当前识别不符');
+ return {...result,loops,bounds:redraw.bounds(loops),redraw:p.redraw};
+}
+const api={validate,validateImage,validateSettings,reconcile};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSProject=api;
 })(typeof self!=='undefined'?self:globalThis);

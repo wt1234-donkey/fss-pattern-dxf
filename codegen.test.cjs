@@ -14,6 +14,7 @@ const g = {
 const py=generatedPython(g,{kind:'pypssfss',grid:32});
 const cad=generatedPython(g,{kind:'dxf',guide:true});
 const step=generatedPython(g,{kind:'step',thickness:.035});
+assert(generatedPython(g,{kind:'step',thickness:.07}).includes('THICKNESS_MM = 0.07'));
 assert(step.includes('import cadquery as cq'));
 assert(step.includes('solid.cut(cutter)'));
 assert.throws(()=>generatedPython(g,{kind:'step',thickness:0}),/厚度/);
@@ -58,5 +59,6 @@ const index=require('fs').readFileSync('index.html','utf8');
 assert(index.includes('id="codegen-code"'));
 assert(index.includes('id="codeDownload"'));
 assert(index.includes('FSSCodegen.generatedPython'));
+assert(index.includes("thickness:Number($('stepThickness').value)"),'STEP UI must pass the requested thickness to the generator');
 assert(index.includes("document.documentElement.outerHTML")); // offline version embeds generator
 console.log('PASS: code generation, holes/islands, precise loops, Python syntax, 32x32 metal mask, rectangular-cell guard and UI');
