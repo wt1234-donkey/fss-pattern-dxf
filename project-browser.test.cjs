@@ -15,9 +15,9 @@ const {chromium}=require('playwright');
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.waitForFunction(()=>document.querySelector('#outerCount')?.textContent==='2',null,{timeout:30000});
   async function downloadJson(selector){
-   const pending=page.waitForEvent('download');
+   const pending=page.waitForEvent('download',{timeout:15000});
    await page.locator(selector).click();
-   const file=await pending;
+   const file=await pending.catch(async err=>{throw Error(selector+' did not download: '+await page.locator('#projectStatus').textContent()+'; '+await page.locator('#status').textContent(),{cause:err});});
    return JSON.parse(await fs.readFile(await file.path(),'utf8'));
   }
   async function openProject(project){
@@ -25,7 +25,7 @@ const {chromium}=require('playwright');
    const beforeName=await page.locator('#filename').textContent();
    await page.locator('#projectFile').setInputFiles({name:'project.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
    await page.waitForFunction(({before,beforeName})=>document.querySelector('#projectStatus')?.textContent!==before||document.querySelector('#filename')?.textContent!==beforeName,{before,beforeName},{timeout:30000});
-   await page.waitForFunction(()=>/工程已恢复|无法打开工程|编辑轮廓未通过校验/.test(document.querySelector('#projectStatus')?.textContent||''),null,{timeout:30000});
+   await page.waitForFunction(name=>{const status=document.querySelector('#projectStatus')?.textContent||'',filename=document.querySelector('#filename')?.textContent||'';return status.startsWith('无法打开工程')||status.startsWith('原图与设置已恢复')||status.startsWith('工程已恢复')&&filename.includes(name);},project.imageName,{timeout:30000});
    return page.locator('#projectStatus').textContent();
   }
   await page.locator('#codeKind').selectOption('step');
@@ -34,8 +34,8 @@ const {chromium}=require('playwright');
   assert((await page.locator('#codeText').inputValue()).includes('THICKNESS_MM = 0.07'),'STEP must use entered thickness');
   await page.locator('#dimensionStep').selectOption('0.0001');
   await page.locator('#reference').selectOption('pattern');
+  await page.waitForFunction(()=>document.querySelector('#export')?.getAttribute('aria-disabled')==='false',null,{timeout:30000});
   await page.locator('#width').fill('24');
-  await page.locator('#width').dispatchEvent('input');
   const saved=await downloadJson('#projectSave');
   assert.equal(saved.loops.length,3);
   await page.reload();
