@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict');
+const E=require('./engineering.js'),C=require('./core.js');
+const crop={x:10,y:20,w:400,h:200};
+const c=E.calibrate([20,40],[120,40],5,crop,[400,200]);
+assert.equal(c.width,20);assert.equal(c.height,10);assert.equal(c.mmPerPixel,.05);
+assert.throws(()=>E.calibrate([0,0],[2,0],5,crop,[400,200]),/裁切/);
+assert.throws(()=>E.calibrate([20,40],[20,40],5,crop,[400,200]),/至少/);
+const result={w:100,h:100,bounds:[0,0,100,100],loops:[{hole:false,points:[[20,20],[80,20],[80,80],[20,80]]},{hole:true,points:[[40,40],[40,60],[60,60],[60,40]]}]};
+const g=C.scale(result,{width:10,height:10,reference:'image',center:true});
+const a=E.audit(g,.5);
+assert(Math.abs(a.minimum.metal.mm-2)<.1,a.minimum.metal.mm);
+assert(Math.abs(a.minimum.gap.mm-2)<.1,a.minimum.gap.mm);
+assert(a.seam.compatible);
+const dxf=C.dxf(g,{guide:true});assert(dxf.includes('METAL_HOLE'));
+const half={...g,loops:[{hole:false,points:[[-5,-1],[1,-1],[1,1],[-5,1]]}]};
+assert(!E.audit(half,.2).seam.compatible);
+assert(E.audit(g,2.5).issues.some(i=>i.type==='metal'));
+console.log('Calibration, scaled DXF, hole widths, threshold, and seam checks passed');

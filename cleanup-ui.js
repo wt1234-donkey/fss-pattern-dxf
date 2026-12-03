@@ -101,6 +101,14 @@ function init(api){
   pending(){clearCandidates();draw();},
   overrides(w,h){return active()&&actions.length?M.rasterize(actions,w,h,viewport()):null;},
   report(){return {version:1,enabled:active(),coordinate_system:'normalized original image',operations:JSON.parse(JSON.stringify(actions))};}
+  ,restore(saved){
+   if(saved?.version!==1||!Array.isArray(saved.operations)||saved.operations.length>10000)throw Error('清理数据版本或操作数无效。');
+   // Validate shape and coordinates before replacing the current editing state.
+   const copy=JSON.parse(JSON.stringify(saved.operations));
+   for(const a of copy){if(!['exclude','protect','metal','restore'].includes(a.mode)||!['rect','stroke','runs'].includes(a.kind))throw Error('清理操作无效。');}
+   M.rasterize(copy,Math.min(64,api.getSource().width),Math.min(64,api.getSource().height));
+   actions=copy;redo=[];draft=null;overlay=null;$('cleanupEnabled').checked=!!saved.enabled;clearCandidates();refresh();
+  }
  };
 }
 root.FSSCleanupUI={init};
