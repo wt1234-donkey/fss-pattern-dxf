@@ -59,7 +59,28 @@ function audit(g,threshold=0.2){
  for(let y=0;y<h;y++){left+=cells[y*w];right+=cells[y*w+w-1];edgeDisagreements+=cells[y*w]!==cells[y*w+w-1];}
  for(let x=0;x<w;x++){top+=cells[x];bottom+=cells[(h-1)*w+x];edgeDisagreements+=cells[x]!==cells[(h-1)*w+x];}
  const seam={left,right,top,bottom,edgeDisagreements,compatible:edgeDisagreements===0};
+ // The end margins become one gap when adjacent cells repeat. Internal-only
+ // scans miss this potentially critical manufacturing dimension.
+ const wrapped={x:[],y:[]};
+ function wrap(line,axis,step,unit){
+  const first=line.indexOf(1),last=line.lastIndexOf(1);
+  if(first<0)return;
+  const count=first+line.length-1-last;
+  if(count<1)return;
+  wrapped[axis][step]={type:'periodic_gap',mm:count*unit,cells:count,axis,step,
+   at:axis==='x'?[-g.ox,(step+.5)*dy-g.oy]:[(step+.5)*dx-g.ox,-g.oy]};
+ }
+ for(let y=0;y<h;y++)wrap(cells.subarray(y*w,(y+1)*w),'x',y,dx);
+ for(let x=0;x<w;x++){const col=new Uint8Array(h);for(let y=0;y<h;y++)col[y]=cells[y*w+x];wrap(col,'y',x,dy);}
+ let periodicGap=null;
+ for(const axis of ['x','y'])for(const f of wrapped[axis]){
+  if(!f)continue;
+  const stable=[-2,-1,1,2].every(offset=>{const q=wrapped[axis][f.step+offset];return q&&Math.abs(q.cells-f.cells)<=1;});
+  if(stable&&(!periodicGap||f.mm<periodicGap.mm))periodicGap=f;
+ }
+ seam.minimumGap=periodicGap;
  const issues=['metal','gap'].filter(type=>minimum[type]&&minimum[type].mm+Math.max(dx,dy)<threshold).map(type=>({type,feature:minimum[type]}));
+ if(periodicGap&&periodicGap.mm+Math.max(dx,dy)<threshold)issues.push({type:'periodic_gap',feature:periodicGap});
  if(!seam.compatible)issues.push({type:'seam',count:edgeDisagreements});
  return {resolution:[w,h],cell_mm:[dx,dy],threshold,minimum,rawMinimum,unresolved,apertures,seam,issues,method:'final DXF loop coordinates sampled at cell centers; sustained widths are directional estimates ± one cell'};
 }

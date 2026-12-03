@@ -19,4 +19,13 @@ const disk={width:10,height:10,ox:5,oy:5,loops:[{hole:false,points:Array.from({l
 const diskAudit=E.audit(disk,.2);
 assert(diskAudit.minimum.metal.mm>5.5,'circle tip must not appear as a narrow conductor');
 assert(diskAudit.unresolved.some(x=>x.type==='metal'),'short tip remains available for review');
+const periodic={width:10,height:10,ox:0,oy:0,loops:[
+ {hole:false,points:[[.15,2],[1,2],[1,8],[.15,8]]},
+ {hole:false,points:[[9,2],[9.85,2],[9.85,8],[9,8]]}]};
+const periodicAudit=E.audit(periodic,.5);
+assert(periodicAudit.seam.compatible,'both edges should agree');
+assert(Math.abs(periodicAudit.seam.minimumGap.mm-.3)<.06,periodicAudit.seam.minimumGap.mm);
+assert(periodicAudit.minimum.gap.mm>7,'internal gap must remain distinct');
+assert(periodicAudit.issues.some(i=>i.type==='periodic_gap'),'seam gap should trigger threshold');
+assert(!E.audit(periodic,.2).issues.some(i=>i.type==='periodic_gap'));
 console.log('Calibration, scaled DXF, hole widths, threshold, and seam checks passed');

@@ -94,6 +94,13 @@ function validate(p){
  if(p.svgText!==null&&p.svgText!==undefined&&(typeof p.svgText!=='string'||p.svgText.length>3000000))throw Error('工程 SVG 过大或无效。');
  if(!p.settings||typeof p.settings!=='object'||Array.isArray(p.settings))throw Error('工程设置无效。');
  if(!p.cleanup||p.cleanup.version!==1||!Array.isArray(p.cleanup.operations)||p.cleanup.operations.length>10000)throw Error('工程清理记录无效。');
+ for(const a of p.cleanup.operations){
+  if(!a||!['exclude','protect','metal','restore'].includes(a.mode)||!['rect','runs','stroke'].includes(a.kind))throw Error('工程清理操作无效。');
+  const box=b=>Array.isArray(b)&&b.length===4&&b.every(n=>Number.isFinite(n)&&Math.abs(n)<=100000000)&&b[0]<=b[2]&&b[1]<=b[3];
+  if(a.kind==='rect'&&!box(a.box))throw Error('工程清理矩形无效。');
+  if(a.kind==='runs'&&(!Array.isArray(a.boxes)||a.boxes.length>200000||!a.boxes.every(box)))throw Error('工程清理区域无效。');
+  if(a.kind==='stroke'&&(!Array.isArray(a.points)||!a.points.length||a.points.length>200000||a.points.some(v=>!Array.isArray(v)||v.length!==2||v.some(n=>!Number.isFinite(n)||Math.abs(n)>100000000))||!Array.isArray(a.radius)||a.radius.length!==2||a.radius.some(n=>!Number.isFinite(n)||n<=0||n>100000000)))throw Error('工程清理画笔无效。');
+ }
  if(!Array.isArray(p.processing)||p.processing.length!==2||p.processing.some(n=>!Number.isInteger(n)||n<1||n>2048)||p.processing[0]*p.processing[1]>4194304)throw Error('处理分辨率无效。');
  if(!Array.isArray(p.loops)||!p.loops.length||p.loops.length>1200)throw Error('工程轮廓数量无效。');
  let total=0;
@@ -108,7 +115,19 @@ function validate(p){
  }
  return p;
 }
-const api={validate};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSProject=api;
+function validateImage(p,width,height){
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width*height>40000000)throw Error('工程原图尺寸无效。');
+ const s=p.settings||{},v=['cropX','cropY','cropW','cropH'].map(k=>Number(s[k]));
+ if(v.some(n=>!Number.isInteger(n))||v[0]<0||v[1]<0||v[2]<1||v[3]<1||v[0]+v[2]>width||v[1]+v[3]>height)throw Error('工程裁切范围超出原图。');
+ const max=Number(s.resolution);
+ if(![512,1024,2048].includes(max))throw Error('工程处理分辨率无效。');
+ const scale=Math.min(1,max/Math.max(v[2],v[3]));
+ if(p.processing[0]!==Math.max(1,Math.round(v[2]*scale))||p.processing[1]!==Math.max(1,Math.round(v[3]*scale)))throw Error('工程处理分辨率与裁切设置不一致。');
+ if(!['image','pattern'].includes(s.reference)||!['center','corner'].includes(s.origin)||!['0','1'].includes(String(s.lock===true?1:s.lock===false?0:s.lock)))throw Error('工程尺寸设置无效。');
+ for(const k of ['width','height'])if(!(Number(s[k])>=.000001&&Number(s[k])<=1000000))throw Error('工程实际尺寸无效。');
+ return p;
+}
+const api={validate,validateImage};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSProject=api;
 })(typeof self!=='undefined'?self:globalThis);
 </script><script id="engineering-code">/* Physical calibration and sampled checks of the exported geometry. */
 (function(root){
@@ -171,7 +190,28 @@ function audit(g,threshold=0.2){
  for(let y=0;y<h;y++){left+=cells[y*w];right+=cells[y*w+w-1];edgeDisagreements+=cells[y*w]!==cells[y*w+w-1];}
  for(let x=0;x<w;x++){top+=cells[x];bottom+=cells[(h-1)*w+x];edgeDisagreements+=cells[x]!==cells[(h-1)*w+x];}
  const seam={left,right,top,bottom,edgeDisagreements,compatible:edgeDisagreements===0};
+ // The end margins become one gap when adjacent cells repeat. Internal-only
+ // scans miss this potentially critical manufacturing dimension.
+ const wrapped={x:[],y:[]};
+ function wrap(line,axis,step,unit){
+  const first=line.indexOf(1),last=line.lastIndexOf(1);
+  if(first<0)return;
+  const count=first+line.length-1-last;
+  if(count<1)return;
+  wrapped[axis][step]={type:'periodic_gap',mm:count*unit,cells:count,axis,step,
+   at:axis==='x'?[-g.ox,(step+.5)*dy-g.oy]:[(step+.5)*dx-g.ox,-g.oy]};
+ }
+ for(let y=0;y<h;y++)wrap(cells.subarray(y*w,(y+1)*w),'x',y,dx);
+ for(let x=0;x<w;x++){const col=new Uint8Array(h);for(let y=0;y<h;y++)col[y]=cells[y*w+x];wrap(col,'y',x,dy);}
+ let periodicGap=null;
+ for(const axis of ['x','y'])for(const f of wrapped[axis]){
+  if(!f)continue;
+  const stable=[-2,-1,1,2].every(offset=>{const q=wrapped[axis][f.step+offset];return q&&Math.abs(q.cells-f.cells)<=1;});
+  if(stable&&(!periodicGap||f.mm<periodicGap.mm))periodicGap=f;
+ }
+ seam.minimumGap=periodicGap;
  const issues=['metal','gap'].filter(type=>minimum[type]&&minimum[type].mm+Math.max(dx,dy)<threshold).map(type=>({type,feature:minimum[type]}));
+ if(periodicGap&&periodicGap.mm+Math.max(dx,dy)<threshold)issues.push({type:'periodic_gap',feature:periodicGap});
  if(!seam.compatible)issues.push({type:'seam',count:edgeDisagreements});
  return {resolution:[w,h],cell_mm:[dx,dy],threshold,minimum,rawMinimum,unresolved,apertures,seam,issues,method:'final DXF loop coordinates sampled at cell centers; sustained widths are directional estimates ± one cell'};
 }
@@ -2331,7 +2371,7 @@ function commitEditor(action,message){
   editUndo.push(FSSCore.cloneLoops(result.loops));
   if(editUndo.length>60)editUndo.shift();
   editRedo=[];
-  result={...result,loops:updated};if(redrawCtrl)redrawCtrl.reset();
+  result={...result,loops:updated,bounds:FSSRedraw.bounds(updated)};if(redrawCtrl)redrawCtrl.reset();
   editSelected=null;connectStart=null;
   updateScale();
   $('editWarning').textContent='';
@@ -2356,7 +2396,7 @@ function editorUndoRedo(redo){
  const from=redo?editRedo:editUndo,to=redo?editUndo:editRedo;
  if(!from.length||!result)return;
  to.push(FSSCore.cloneLoops(result.loops));
- result={...result,loops:from.pop()};if(redrawCtrl)redrawCtrl.reset();
+ const restored=from.pop();result={...result,loops:restored,bounds:FSSRedraw.bounds(restored)};if(redrawCtrl)redrawCtrl.reset();
  editSelected=null;connectStart=null;
  updateScale();$('editWarning').textContent='';
  updateEditorControls(redo?'已重做。':'已撤销。');
@@ -2364,7 +2404,7 @@ function editorUndoRedo(redo){
 function editorResetAuto(){
  if(!autoLoops||!result)return;
  editUndo.push(FSSCore.cloneLoops(result.loops));
- editRedo=[];result={...result,loops:FSSCore.cloneLoops(autoLoops)};if(redrawCtrl)redrawCtrl.reset();
+ editRedo=[];const restored=FSSCore.cloneLoops(autoLoops);result={...result,loops:restored,bounds:FSSRedraw.bounds(restored)};if(redrawCtrl)redrawCtrl.reset();
  editSelected=null;connectStart=null;
  updateScale();$('editWarning').textContent='';
  updateEditorControls('已恢复当前图片的自动识别轮廓。');
@@ -2479,8 +2519,8 @@ function renderEngineering(){
  try{
   const threshold=Number($('qaThreshold').value);if(!(threshold>0))throw Error('阈值必须大于零。');
   engineeringReport=FSSEngineering.audit(geometry,threshold);const r=engineeringReport,pretty=f=>f?f.mm.toFixed(4)+' mm（约 ±'+Math.max(...r.cell_mm).toFixed(4)+' mm）':'未检出';
-  $('qaStatus').textContent='最窄金属：'+pretty(r.minimum.metal)+'；最窄内部间隙：'+pretty(r.minimum.gap)+'。\n边界吻合：'+(r.seam.compatible?'匹配':'有 '+r.seam.edgeDisagreements+' 处采样不匹配')+'；低于阈值的风险：'+r.issues.map(v=>v.type).join('、').replace(/^$/,'无')+'。\n短局部 / 弧端待 CAD 复核：'+(r.unresolved.length?r.unresolved.map(v=>v.type).join('、'):'无')+'。\n检查网格 '+r.resolution.join(' × ')+'；尺寸是沿 X/Y 的采样估计，斜向与弧线需在 CAD 中复核。';
-  $('qaExport').disabled=false;$('qaMetal').disabled=!r.minimum.metal;$('qaGap').disabled=!r.minimum.gap;
+  $('qaStatus').textContent='最窄金属：'+pretty(r.minimum.metal)+'；最窄内部间隙：'+pretty(r.minimum.gap)+'；最窄跨周期间隙：'+pretty(r.seam.minimumGap)+'。\n边界吻合：'+(r.seam.compatible?'匹配':'有 '+r.seam.edgeDisagreements+' 处采样不匹配')+'；低于阈值的风险：'+r.issues.map(v=>({metal:'金属宽度',gap:'内部间隙',periodic_gap:'跨周期间隙',seam:'边缘不吻合'})[v.type]||v.type).join('、').replace(/^$/,'无')+'。\n短局部 / 弧端待 CAD 复核：'+(r.unresolved.length?r.unresolved.map(v=>v.type).join('、'):'无')+'。\n检查网格 '+r.resolution.join(' × ')+'；尺寸是沿 X/Y 的采样估计，斜向与弧线需在 CAD 中复核。';
+  $('qaExport').disabled=false;$('qaMetal').disabled=!r.minimum.metal;$('qaGap').disabled=!(r.minimum.gap||r.seam.minimumGap);
   const g=geometry,scale=Math.min(430/(g.width*3),430/(g.height*3)),x0=(450-g.width*3*scale)/2,y0=(450-g.height*3*scale)/2;
   for(let row=0;row<3;row++)for(let col=0;col<3;col++){
    ctx.beginPath();for(const loop of g.loops){loop.points.forEach((p,i)=>{const x=x0+(col*g.width+p[0]+g.ox)*scale,y=y0+((row+1)*g.height-p[1]-g.oy)*scale;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.closePath();}ctx.fillStyle=col===1&&row===1?'#168b80':'#a5d5cf';ctx.fill('evenodd');
@@ -2488,7 +2528,7 @@ function renderEngineering(){
   ctx.strokeStyle='#d15c3f';ctx.lineWidth=1;ctx.strokeRect(x0+g.width*scale,y0+g.height*scale,g.width*scale,g.height*scale);
  }catch(e){engineeringReport=null;$('qaStatus').textContent='检查暂不可用：'+e.message;$('qaExport').disabled=true;$('qaMetal').disabled=true;$('qaGap').disabled=true;}
 }
-for(const [id,type] of [['qaMetal','metal'],['qaGap','gap']])$(id).onclick=()=>{if(!engineeringReport?.minimum[type])return;qaFocus=engineeringReport.minimum[type];chooseView('vector');$('preview').scrollIntoView({behavior:'smooth',block:'center'});};
+for(const [id,type] of [['qaMetal','metal'],['qaGap','gap']])$(id).onclick=()=>{if(!engineeringReport)return;qaFocus=type==='gap'?[engineeringReport.minimum.gap,engineeringReport.seam.minimumGap].filter(Boolean).sort((a,b)=>a.mm-b.mm)[0]:engineeringReport.minimum[type];if(!qaFocus)return;chooseView('vector');$('preview').scrollIntoView({behavior:'smooth',block:'center'});};
 $('qaThreshold').oninput=renderEngineering;
 $('qaExport').onclick=()=>{if(engineeringReport)download(JSON.stringify({...engineeringReport,image:imageName,size_mm:[geometry.width,geometry.height],calibration},null,2),imageName+'_geometry_check.json','application/json');};
 $('calPick').onclick=()=>{calPoints=[];$('calStatus').textContent='请在上方原图预览依次点击两个端点。';$('sourceThumb').style.cursor='crosshair';};
@@ -2496,11 +2536,11 @@ function calClick(x,y){
  calPoints.push([x,y]);if(calPoints.length===1){$('calStatus').textContent='已选第一点 ('+x+', '+y+') px；请点击第二点。';return;}
  try{const b=bounds(),ref=$('reference').value,box=ref==='image'?[b.w,b.h]:[(result.bounds[2]-result.bounds[0])/result.w*b.w,(result.bounds[3]-result.bounds[1])/result.h*b.h];calibration=FSSEngineering.calibrate(calPoints[0],calPoints[1],Number($('calLength').value),b,box);$('width').value=+calibration.width.toPrecision(12);$('height').value=+calibration.height.toPrecision(12);updateScale('width');$('calStatus').textContent='标定距离 '+calibration.distance.toFixed(2)+' px；比例 '+calibration.mmPerPixel.toPrecision(6)+' mm/原图 px。选点 ±1 px 导致相对不确定度约 '+(calibration.relativeUncertainty*100).toFixed(2)+'%。';}catch(e){$('calStatus').textContent=e.message;}finally{calPoints=[];$('sourceThumb').style.cursor='crosshair';}
 }
-$('projectSave').onclick=()=>{try{if(!result||!geometry||busy)throw Error('请先生成有效图案。');const settings={};for(const id of controls.concat(['dimensionStep','qaThreshold','calLength','stepThickness']))settings[id]=$(id).type==='checkbox'?$(id).checked:$(id).value;const project={format:'fss-pattern-lab-project',version:2,imageName,sourcePng:source.toDataURL('image/png'),svgText,settings,cleanup:cleanupCtrl.report(),processing:[result.w,result.h],loops:FSSCore.cloneLoops(result.loops),redraw:result.redraw||null,calibration};download(JSON.stringify(project),imageName+'_project.json','application/json');$('projectStatus').textContent='工程 JSON 已请求下载。';}catch(e){$('projectStatus').textContent=e.message;}};
+$('projectSave').onclick=()=>{try{if(!result||!geometry||busy)throw Error('请先生成有效图案。');if(FSSCore.openContours(result))throw Error('请先闭合所有轮廓，再保存工程。');const settings={};for(const id of controls.concat(['dimensionStep','qaThreshold','calLength','stepThickness','codeKind','codeGrid','dimensionMode']))settings[id]=$(id).type==='checkbox'?$(id).checked:$(id).value;const project={format:'fss-pattern-lab-project',version:2,imageName,sourcePng:source.toDataURL('image/png'),svgText,settings,cleanup:cleanupCtrl.report(),processing:[result.w,result.h],loops:FSSCore.cloneLoops(result.loops),redraw:result.redraw||null,calibration};download(JSON.stringify(project),imageName+'_project.json','application/json');$('projectStatus').textContent='工程 JSON 已请求下载。';}catch(e){$('projectStatus').textContent=e.message;}};
 $('projectOpen').onclick=()=>$('projectFile').click();
 $('projectFile').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;try{
  if(file.size>100*1024*1024)throw Error('工程文件超过 100 MB。');const saved=FSSProject.validate(JSON.parse(await file.text()));
- const img=new Image();img.src=saved.sourcePng;await img.decode();if(img.width*img.height>40000000)throw Error('原图超过 4000 万像素。');source.width=img.width;source.height=img.height;source.getContext('2d').drawImage(img,0,0);imageName=String(saved.imageName||'fss_pattern').replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,80);svgText=typeof saved.svgText==='string'?saved.svgText:null;
+ const img=new Image();img.src=saved.sourcePng;await img.decode();FSSProject.validateImage(saved,img.width,img.height);source.width=img.width;source.height=img.height;source.getContext('2d').drawImage(img,0,0);imageName=String(saved.imageName||'fss_pattern').replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,80);svgText=typeof saved.svgText==='string'?saved.svgText:null;
  for(const [id,value] of Object.entries(saved.settings)){const el=$(id);if(!el||id==='projectFile')continue;if(el.type==='checkbox')el.checked=!!value;else el.value=value;}
  cleanupCtrl.restore(saved.cleanup);calibration=saved.calibration||null;$('calStatus').textContent=calibration?'已恢复工程的两点标定。':'尚未标定；尺寸可手动填写。';renderThumbnail();$('filename').textContent=imageName+' · 恢复工程 · '+source.width+' × '+source.height+' px';showBoundaryMode();showVectorMode();showMaterialSettings();$('stepThicknessSetting').classList.toggle('hidden',$('codeKind').value!=='step');pendingProject=saved;schedule();$('projectStatus').textContent='正在从工程文件重新识别并校验编辑轮廓…';
  }catch(err){$('projectStatus').textContent='无法打开工程：'+err.message;}};
@@ -2531,7 +2571,7 @@ function sampleOriginalColor(e){if(!pickingMetal||view!=='original')return;let c
 async function loadFile(file){if(!file)return;calibration=null;calPoints=[];pendingProject=null;$('calStatus').textContent='尚未标定；尺寸可手动填写。';if(file.size>40*1024*1024){setStatus('图片超过 40 MB，请先缩小或裁切。','error');return;}let id=++request;disable(true);result=null;geometry=null;setStatus('正在读取图片…');let url=URL.createObjectURL(file);try{const isSVG=/\.svg$/i.test(file.name)||file.type==='image/svg+xml';const newSvgText=isSVG?await file.text():null;if(newSvgText&&(!/<svg[\s>]/i.test(newSvgText)||newSvgText.length>3000000))throw Error('SVG 文件无效或体积过大。');let img=new Image();img.src=url;await img.decode();if(id!==request)return;if(img.width*img.height>40000000)throw Error('原图超过 4000 万像素，请先缩小。');source.width=img.width;source.height=img.height;source.getContext('2d').drawImage(img,0,0);imageName=file.name.replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N}_-]/gu,'_').slice(0,80)||'fss_pattern';renderThumbnail();$('filename').textContent=file.name+' · '+img.width+' × '+img.height+' px';resetCrop();cleanupCtrl?.reset();autoSelectMetal();svgText=newSvgText;if(isSVG){$('boundaryMode').value='region';showBoundaryMode();$('vectorMode').value='cadsvg';showVectorMode();}schedule();}catch(e){if(id===request){disable(false);setStatus('无法读取该图片：'+e.message,'error');draw();}}finally{URL.revokeObjectURL(url);}}
 $('file').onchange=e=>loadFile(e.target.files[0]);for(let ev of ['dragenter','dragover'])$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.add('drag');});for(let ev of ['dragleave','drop'])$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.remove('drag');});$('drop').addEventListener('drop',e=>loadFile(e.dataTransfer.files[0]));$('demo').onclick=demo;$('strokeDemo').onclick=strokeDemo;$('fullCrop').onclick=()=>{resetCrop();schedule();};$('auto').onclick=()=>{try{let d=prep();$('threshold').value=FSSCore.otsu(d.data);schedule();}catch(e){setStatus(e.message,'error');}};
 function showVectorMode(){const m=$('vectorMode').value;const notes={potrace:'Potrace 风格：内置路径追踪、角点保护和二次 Bézier 平滑。非官方 Potrace，曲线以采样线段导出。',marching:'Marching Squares：利用图像灰度或颜色连续场计算亚像素等值线，适合斜边及抗锯齿图像。',ransac:'RANSAC + 直线、圆弧：对连续点进行确定性鲁棒线段识别，优先保留真实圆弧和金属间隙。',sdf:'Level Set / SDF：用 8 邻域距离变换构造连续距离场并提取零等值线；细小结构可能触发保守回退。',cadsvg:'参数化 CAD / SVG：SVG 上传时直接解析矢量矩形、圆和闭合路径；PNG/JPG 则识别圆、矩形和线段。SVG 曲线会受采样精度限制。',hybrid:'旧版智能混合重建：采用斜线修复及圆弧识别。',fit:'旧版自适应直线拟合：以像素轮廓进行局部修复。',exact:'原始精确像素边界，不进行曲线重建。'};$('modeInfo').textContent=notes[m];$('sdfSetting').classList.toggle('hidden',m!=='sdf');$('fitSetting').classList.toggle('hidden',m==='exact');$('sdfValue').textContent=$('sdfSmoothing').value+'%';}
-for(let id of controls)$(id).addEventListener('input',()=>{if(['cropX','cropY','cropW','cropH','reference'].includes(id)&&calibration){calibration=null;$('calStatus').textContent='裁切或尺寸基准已变化，请重新标定。';}if(id==='boundaryMode')showBoundaryMode();if(id==='materialMode')showMaterialSettings();if(id==='colorTolerance')$('colorToleranceValue').textContent=$('colorTolerance').value;if(id==='symmetryThreshold')$('symmetryThresholdValue').textContent=$('symmetryThreshold').value+'%';if(id==='vectorMode'||id==='sdfSmoothing')showVectorMode();if(['width','height','lock','origin','entity','guide'].includes(id)){updateScale(id);return;}schedule();});document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>chooseView(b.dataset.view));$('pickMetal').onclick=()=>{pickingMetal=true;chooseView('original');$('preview').style.cursor='crosshair';setStatus('请在原始图片上点击主体金属的颜色；填色图优先点内部填充色，避免选到同色标注。','ok');};$('preview').addEventListener('click',e=>{if(view==='original'){sampleOriginalColor(e);return;}if(view==='vector'&&editorOn){editorClick(e);return;}if(view!=='vector'||!geometry||!segments.length)return;let c=$('preview'),r=c.getBoundingClientRect(),px=(e.clientX-r.left)*c.width/r.width,py=(e.clientY-r.top)*c.height/r.height,g=geometry,s=Math.min(740/g.width,480/g.height),x=(900-g.width*s)/2,y=(650-g.height*s)/2,best=-1,distance=18*18;segments.forEach((seg,i)=>{let ax=x+(seg.x1+g.ox)*s,ay=y+(g.height-seg.y1-g.oy)*s,bx=x+(seg.x2+g.ox)*s,by=y+(g.height-seg.y2-g.oy)*s,dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1))),d=(px-ax-t*dx)**2+(py-ay-t*dy)**2;if(d<distance){distance=d;best=i;}});if(best>=0)selectSegment(best);});$('sourceThumb').onclick=e=>{let c=e.currentTarget,r=c.getBoundingClientRect(),ix=Math.min(source.width-1,Math.floor((e.clientX-r.left)*source.width/r.width)),iy=Math.min(source.height-1,Math.floor((e.clientY-r.top)*source.height/r.height));if(ix>=0&&iy>=0){if($('calStatus').textContent.startsWith('请在上方')||calPoints.length)calClick(ix,iy);else useSample(ix,iy);}};$('showOriginal').onclick=()=>{pickingMetal=true;chooseView('original');$('preview').style.cursor='crosshair';$('preview').scrollIntoView({behavior:'smooth',block:'center'});};
+for(let id of controls)$(id).addEventListener('input',()=>{if(['cropX','cropY','cropW','cropH','reference','width','height'].includes(id)&&calibration){calibration=null;$('calStatus').textContent='裁切、尺寸基准或手动宽高已变化，请重新标定。';}if(id==='boundaryMode')showBoundaryMode();if(id==='materialMode')showMaterialSettings();if(id==='colorTolerance')$('colorToleranceValue').textContent=$('colorTolerance').value;if(id==='symmetryThreshold')$('symmetryThresholdValue').textContent=$('symmetryThreshold').value+'%';if(id==='vectorMode'||id==='sdfSmoothing')showVectorMode();if(['width','height','lock','origin','entity','guide'].includes(id)){updateScale(id);return;}schedule();});document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>chooseView(b.dataset.view));$('pickMetal').onclick=()=>{pickingMetal=true;chooseView('original');$('preview').style.cursor='crosshair';setStatus('请在原始图片上点击主体金属的颜色；填色图优先点内部填充色，避免选到同色标注。','ok');};$('preview').addEventListener('click',e=>{if(view==='original'){sampleOriginalColor(e);return;}if(view==='vector'&&editorOn){editorClick(e);return;}if(view!=='vector'||!geometry||!segments.length)return;let c=$('preview'),r=c.getBoundingClientRect(),px=(e.clientX-r.left)*c.width/r.width,py=(e.clientY-r.top)*c.height/r.height,g=geometry,s=Math.min(740/g.width,480/g.height),x=(900-g.width*s)/2,y=(650-g.height*s)/2,best=-1,distance=18*18;segments.forEach((seg,i)=>{let ax=x+(seg.x1+g.ox)*s,ay=y+(g.height-seg.y1-g.oy)*s,bx=x+(seg.x2+g.ox)*s,by=y+(g.height-seg.y2-g.oy)*s,dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/(dx*dx+dy*dy||1))),d=(px-ax-t*dx)**2+(py-ay-t*dy)**2;if(d<distance){distance=d;best=i;}});if(best>=0)selectSegment(best);});$('sourceThumb').onclick=e=>{let c=e.currentTarget,r=c.getBoundingClientRect(),ix=Math.min(source.width-1,Math.floor((e.clientX-r.left)*source.width/r.width)),iy=Math.min(source.height-1,Math.floor((e.clientY-r.top)*source.height/r.height));if(ix>=0&&iy>=0){if($('calStatus').textContent.startsWith('请在上方')||calPoints.length)calClick(ix,iy);else useSample(ix,iy);}};$('showOriginal').onclick=()=>{pickingMetal=true;chooseView('original');$('preview').style.cursor='crosshair';$('preview').scrollIntoView({behavior:'smooth',block:'center'});};
 $('editToggle').onclick=()=>{
  if(!result||!geometry||busy)return;
  editorOn=!editorOn;editSelected=null;connectStart=null;
