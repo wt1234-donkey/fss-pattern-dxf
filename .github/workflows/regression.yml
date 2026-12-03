@@ -22,3 +22,4 @@ jobs:
       - run: node cleanup.test.cjs
       - run: node stroke-boundary.test.cjs
       - run: node region.test.cjs
+      - run: node engineering.test.cjs
