@@ -13,6 +13,10 @@ const g = {
 };
 const py=generatedPython(g,{kind:'pypssfss',grid:32});
 const cad=generatedPython(g,{kind:'dxf',guide:true});
+const step=generatedPython(g,{kind:'step',thickness:.035});
+assert(step.includes('import cadquery as cq'));
+assert(step.includes('solid.cut(cutter)'));
+assert.throws(()=>generatedPython(g,{kind:'step',thickness:0}),/厚度/);
 assert(py.includes('clas="J"')); // metal patch, not its complementary slot
 assert(py.includes('make_pattern_matrix'));
 assert(cad.includes('METAL_OUTER'));
@@ -27,7 +31,7 @@ assert(generatedPython(rect,{kind:'dxf'}).includes('"width_mm": 10'));
 const pyrect=generatedPython(rect,{kind:'pypssfss'});
 assert(pyrect.includes('requires a square'));
 const python = process.env.PYTHON || 'python3';
-for(const script of [py,cad,pyrect]){
+for(const script of [py,cad,pyrect,step]){
   const result=spawnSync(python,['-c','import sys,ast;ast.parse(sys.stdin.read())'],{input:script,encoding:'utf8'});
   if(result.error)throw result.error;
   assert.equal(result.status,0,result.stderr);
@@ -38,6 +42,16 @@ assert.equal(run.status,0,run.stderr);
 const rectValidation='namespace = {"__name__": "imported_test_module"}\nexec(' + JSON.stringify(pyrect) + ', namespace)\ntry:\n    namespace["make_pattern_matrix"]()\nexcept ValueError as e:\n    assert "square" in str(e)\nelse:\n    raise AssertionError("rectangular cell should be rejected")\n';
 const rectRun=spawnSync(python,['-c',rectValidation],{encoding:'utf8'});
 assert.equal(rectRun.status,0,rectRun.stderr);
+// On environments with CadQuery, test actual STEP geometry including an island inside a hole.
+const hasCadQuery=spawnSync(python,['-c','import cadquery'],{encoding:'utf8'});
+if(hasCadQuery.status===0){
+  const fs=require('fs'),os=require('os'),path=require('path'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'fss-step-'));
+  try{
+    const runStep=spawnSync(python,['-c',step+'\nmetal = build_step("test.step")\nassert len(metal.Solids()) == 2\nassert abs(metal.Volume() - 0.805) < 1e-7\nassert abs(cq.importers.importStep("test.step").val().Volume() - 0.805) < 1e-7'],{cwd:dir,encoding:'utf8'});
+    assert.equal(runStep.status,0,runStep.stderr);
+    assert(fs.statSync(path.join(dir,'test.step')).size>1000);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
 const scaled=C.scale({w:10,h:10,bounds:[0,0,10,10],loops:[{hole:false,points:[[2,2],[8,2],[8,8],[2,8]]}]},{width:8,height:8,reference:'image',center:true});
 assert(generatedPython(scaled,{kind:'dxf'}).includes('"left_mm": -4'));
 const index=require('fs').readFileSync('index.html','utf8');

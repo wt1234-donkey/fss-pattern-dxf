@@ -23,3 +23,5 @@ jobs:
       - run: node stroke-boundary.test.cjs
       - run: node region.test.cjs
       - run: node engineering.test.cjs
+      - run: node project.test.cjs
+      - run: node benchmark.cjs

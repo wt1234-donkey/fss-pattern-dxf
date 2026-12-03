@@ -5,7 +5,7 @@ function generatedPython(geometry, options = {}) {
   if (!geometry || !Array.isArray(geometry.loops) || !geometry.loops.length) throw Error('请先生成有效的图案轮廓。');
   if (geometry.loops.some(l => l.open)) throw Error('存在未闭合的轮廓；请连接端点后再生成代码。');
   const kind = options.kind || 'pypssfss', grid = Number(options.grid ?? 128);
-  if (!['pypssfss', 'dxf'].includes(kind)) throw Error('不支持的代码格式。');
+  if (!['pypssfss', 'dxf', 'step'].includes(kind)) throw Error('不支持的代码格式。');
   if (!Number.isInteger(grid) || ![32,64,128,256,512].includes(grid)) throw Error('网格分辨率无效。');
   const width = Number(geometry.width), height = Number(geometry.height);
   if (![width,height,geometry.ox,geometry.oy].every(Number.isFinite) || width <= 0 || height <= 0) throw Error('实际宽高或原点无效。');
@@ -30,6 +30,63 @@ function generatedPython(geometry, options = {}) {
     "LOOPS_MM = GEOMETRY['loops']",
     ''
   ].join('\n');
+  if (kind === 'step') {
+    const thickness = Number(options.thickness ?? 0.035);
+    if (!Number.isFinite(thickness) || thickness < 0.001 || thickness > 1000) throw Error('STEP 金属厚度需在 0.001–1000 mm 之间。');
+    return shared + [
+      '# Install CadQuery (conda or pip); run this script before importing STEP into CST.',
+      '# The STEP contains actual 3D metal solids: outer contours minus their holes.',
+      '# Native DXF arcs are tessellated here using the current sampled preview points.',
+      '# In CST: set units to mm, import the STEP, inspect holes/islands, assign PEC.',
+      '# The geometry is finite thickness; this script does not set up a solver.',
+      'import cadquery as cq',
+      'THICKNESS_MM = ' + thickness,
+      '',
+      'def area(pts):',
+      '    return abs(sum(x * pts[(i+1) % len(pts)][1] - pts[(i+1) % len(pts)][0] * y',
+      '                   for i, (x, y) in enumerate(pts))) / 2',
+      '',
+      'def contains(pts, point):',
+      '    x, y = point',
+      '    inside = False',
+      '    for i, (ax, ay) in enumerate(pts):',
+      '        bx, by = pts[(i + 1) % len(pts)]',
+      '        if (ay <= y < by) or (by <= y < ay):',
+      '            if x < ax + (y - ay) * (bx - ax) / (by - ay):',
+      '                inside = not inside',
+      '    return inside',
+      '',
+      'def build_step(path="imported_fss_metal.step", thickness=THICKNESS_MM):',
+      '    if not (0.001 <= thickness <= 1000):',
+      '        raise ValueError("Thickness must be 0.001–1000 mm")',
+      '    outers = [(i, ring) for i, ring in enumerate(LOOPS_MM) if not ring["hole"]]',
+      '    holes = {i: [] for i, _ in outers}',
+      '    for hole in (ring for ring in LOOPS_MM if ring["hole"]):',
+      '        parents = [(area(outer["points"]), i) for i, outer in outers',
+      '                   if contains(outer["points"], hole["points"][0])]',
+      '        if not parents:',
+      '            raise ValueError("A hole has no containing metal contour")',
+      '        holes[min(parents)[1]].append(hole)',
+      '    solids = []',
+      '    for i, outer in outers:',
+      '        solid = cq.Workplane("XY").polyline(outer["points"]).close().extrude(thickness)',
+      '        for hole in holes[i]:',
+      '            cutter = cq.Workplane("XY").polyline(hole["points"]).close().extrude(thickness)',
+      '            solid = solid.cut(cutter)',
+      '        solids.append(solid.val())',
+      '    if not solids:',
+      '        raise ValueError("No metal islands to export")',
+      '    shape = cq.Compound.makeCompound(solids)',
+      '    cq.exporters.export(shape, path, exportType="STEP")',
+      '    return shape',
+      '',
+      'if __name__ == "__main__":',
+      '    metal = build_step()',
+      '    print("STEP generated: imported_fss_metal.step; solids:", len(metal.Solids()),',
+      '          "volume [mm^3]:", metal.Volume())',
+      ''
+    ].join('\n');
+  }
   if (kind === 'dxf') {
     return shared + [
       '# pip install ezdxf',

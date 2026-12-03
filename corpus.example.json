@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "minIoU": 0.95,
+  "cases": [
+    {
+      "name": "example-paper-pattern",
+      "source": "private-images/pattern.png",
+      "mask": "private-images/pattern_metal_truth.png",
+      "method": "ransac",
+      "boundaryMode": "region",
+      "threshold": 127,
+      "widthMm": 20,
+      "heightMm": 20
+    }
+  ]
+}

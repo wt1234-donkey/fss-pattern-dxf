@@ -15,4 +15,8 @@ const dxf=C.dxf(g,{guide:true});assert(dxf.includes('METAL_HOLE'));
 const half={...g,loops:[{hole:false,points:[[-5,-1],[1,-1],[1,1],[-5,1]]}]};
 assert(!E.audit(half,.2).seam.compatible);
 assert(E.audit(g,2.5).issues.some(i=>i.type==='metal'));
+const disk={width:10,height:10,ox:5,oy:5,loops:[{hole:false,points:Array.from({length:64},(_,i)=>[3*Math.cos(i*Math.PI/32),3*Math.sin(i*Math.PI/32)])}]};
+const diskAudit=E.audit(disk,.2);
+assert(diskAudit.minimum.metal.mm>5.5,'circle tip must not appear as a narrow conductor');
+assert(diskAudit.unresolved.some(x=>x.type==='metal'),'short tip remains available for review');
 console.log('Calibration, scaled DXF, hole widths, threshold, and seam checks passed');

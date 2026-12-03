@@ -38,20 +38,30 @@ function audit(g,threshold=0.2){
    if(value!==last){if(last>=0&&j>start){
     const physical=(j-start)*unit,at=axis==='x'?[((start+j)/2)*dx-g.ox,(step+.5)*dy-g.oy]:[(step+.5)*dx-g.ox,((start+j)/2)*dy-g.oy];
     // Ignore gaps clipped by the cell border; they cannot be distinguished from the outside.
-    if(last===1||(start>0&&j<line.length))features.push({type:last===1?'metal':'gap',mm:physical,at,axis});
+    if(last===1||(start>0&&j<line.length))features.push({type:last===1?'metal':'gap',mm:physical,at,axis,step,start,end:j,cells:j-start});
    }start=j;last=value;}
   }
  }
  for(let y=0;y<h;y++)scan(cells.subarray(y*w,(y+1)*w),y,'x',dx);
  for(let x=0;x<w;x++){const col=new Uint8Array(h);for(let y=0;y<h;y++)col[y]=cells[y*w+x];scan(col,x,'y',dy);}
- const minimum={metal:null,gap:null};for(const f of features)if(!minimum[f.type]||f.mm<minimum[f.type].mm)minimum[f.type]=f;
+ const rawMinimum={metal:null,gap:null},minimum={metal:null,gap:null};
+ const rows={x:new Map(),y:new Map()};
+ for(const f of features){if(!rawMinimum[f.type]||f.mm<rawMinimum[f.type].mm)rawMinimum[f.type]=f;const map=rows[f.axis];if(!map.has(f.step))map.set(f.step,[]);map.get(f.step).push(f);}
+ // A tip or one-cell antialiasing artefact is not a sustained conductor width.
+ // Require similar cross-sections on two scanlines on either side. Short real bridges
+ // remain in rawMinimum and are flagged separately for visual review.
+ for(const f of features){
+  const stable=[-2,-1,1,2].every(offset=>(rows[f.axis].get(f.step+offset)||[]).some(q=>q.type===f.type&&Math.abs(q.cells-f.cells)<=1&&Math.min(q.end,f.end)-Math.max(q.start,f.start)>=Math.min(q.cells,f.cells)*.5));
+  if(stable&&(!minimum[f.type]||f.mm<minimum[f.type].mm))minimum[f.type]=f;
+ }
+ const unresolved=['metal','gap'].filter(type=>rawMinimum[type]&&(!minimum[type]||rawMinimum[type].mm+Math.max(dx,dy)<minimum[type].mm)).map(type=>({type,feature:rawMinimum[type],reason:'short or curved feature; directional width needs CAD review'}));
  let left=0,right=0,top=0,bottom=0,edgeDisagreements=0;
  for(let y=0;y<h;y++){left+=cells[y*w];right+=cells[y*w+w-1];edgeDisagreements+=cells[y*w]!==cells[y*w+w-1];}
  for(let x=0;x<w;x++){top+=cells[x];bottom+=cells[(h-1)*w+x];edgeDisagreements+=cells[x]!==cells[(h-1)*w+x];}
  const seam={left,right,top,bottom,edgeDisagreements,compatible:edgeDisagreements===0};
  const issues=['metal','gap'].filter(type=>minimum[type]&&minimum[type].mm+Math.max(dx,dy)<threshold).map(type=>({type,feature:minimum[type]}));
  if(!seam.compatible)issues.push({type:'seam',count:edgeDisagreements});
- return {resolution:[w,h],cell_mm:[dx,dy],threshold,minimum,apertures,seam,issues,method:'final DXF loop coordinates sampled at cell centers; widths are directional estimates ± one cell'};
+ return {resolution:[w,h],cell_mm:[dx,dy],threshold,minimum,rawMinimum,unresolved,apertures,seam,issues,method:'final DXF loop coordinates sampled at cell centers; sustained widths are directional estimates ± one cell'};
 }
 const api={calibrate,raster,audit};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSEngineering=api;
 })(typeof self!=='undefined'?self:globalThis);
