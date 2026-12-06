@@ -25,6 +25,7 @@ jobs:
       - run: node engineering.test.cjs
       - run: node project.test.cjs
       - run: node topology.test.cjs
+      - run: node image-color.test.cjs
       - run: node benchmark.cjs
   browser:
     runs-on: ubuntu-latest
@@ -37,3 +38,4 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.62.1
       - run: npx playwright install --with-deps chromium
       - run: node project-browser.test.cjs
+      - run: node image-color-browser.test.cjs

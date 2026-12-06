@@ -176,3 +176,8 @@ node cleanup.test.cjs
 - 理论启发与拓扑统计不代表已验证的吸波或透射性能。
 
 验证：`node topology.test.cjs`，已加入回归工作流。
+
+
+### 图片指定颜色拓扑设计（v0.3）
+
+在[拓扑工坊](https://wt1234-donkey.github.io/fss-pattern-dxf/topology/)导入图片并点击取色，可调容差、裁切、去噪和单连通区域选择，将识别部分作为初态继续拓扑变异。可冻结允许修改区域，导出 DXF/SVG/JSON 或送到原 DXF 工具编辑。识别与设计均在浏览器完成；原图在本页供对照。
