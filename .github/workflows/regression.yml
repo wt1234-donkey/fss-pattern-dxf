@@ -27,6 +27,7 @@ jobs:
       - run: node topology.test.cjs
       - run: node image-color.test.cjs
       - run: node mutation.test.cjs
+      - run: node branches.test.cjs
       - run: node benchmark.cjs
   browser:
     runs-on: ubuntu-latest
