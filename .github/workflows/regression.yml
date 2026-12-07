@@ -29,6 +29,7 @@ jobs:
       - run: node mutation.test.cjs
       - run: node branches.test.cjs
       - run: node symmetry.test.cjs
+      - run: node topology-engineering.test.cjs
       - run: node benchmark.cjs
   browser:
     runs-on: ubuntu-latest
