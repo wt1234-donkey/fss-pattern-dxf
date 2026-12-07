@@ -32,6 +32,7 @@ jobs:
       - run: node topology-engineering.test.cjs
       - run: node topology-design.test.cjs
       - run: node topology-response.test.cjs
+      - run: node topology-robust.test.cjs
       - run: node benchmark.cjs
   browser:
     runs-on: ubuntu-latest
@@ -47,3 +48,4 @@ jobs:
       - run: node image-color-browser.test.cjs
       - run: node topology-design-browser.test.cjs
       - run: node topology-response-browser.test.cjs
+      - run: node topology-robust-browser.test.cjs
