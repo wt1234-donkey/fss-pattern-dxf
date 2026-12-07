@@ -46,8 +46,14 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1.62.1
       - run: npx playwright install --with-deps chromium
       - run: node project-browser.test.cjs
+        if: ${{ !cancelled() }}
       - run: node image-color-browser.test.cjs
+        if: ${{ !cancelled() }}
       - run: node topology-design-browser.test.cjs
+        if: ${{ !cancelled() }}
       - run: node topology-response-browser.test.cjs
+        if: ${{ !cancelled() }}
       - run: node topology-robust-browser.test.cjs
+        if: ${{ !cancelled() }}
       - run: node tool-separation-browser.test.cjs
+        if: ${{ !cancelled() }}
