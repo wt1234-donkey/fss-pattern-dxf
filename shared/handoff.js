@@ -1,0 +1,7 @@
+/* Same-origin, cross-tab geometry handoff. Validated before the one-time item is removed. */
+(function(root){'use strict';const C=typeof module!=='undefined'&&module.exports?require('./candidates.js'):root.FSSCandidates;
+const MAX_BYTES=5000000,TTL=30*60*1000;
+function put(storage,items,now=Date.now()){if(!Array.isArray(items)||!items.length||items.length>64)throw Error('请选择 1–64 个图案。');const packet={schema:'fss-candidate-transfer',version:1,createdAt:now,geometry:C.pack(items)},text=JSON.stringify(packet);if(new TextEncoder().encode(text).length>MAX_BYTES)throw Error('传递数据超过 5 MB，请导出候选 JSON 后在另一工具中载入。');const key='fss-candidates-'+globalThis.crypto.randomUUID();try{storage.setItem(key,text);}catch{throw Error('浏览器临时存储不可用，请改用候选 JSON 传递。');}return key;}
+function take(storage,key,now=Date.now()){if(typeof key!=='string'||!/^fss-candidates-[a-z0-9-]{10,80}$/i.test(key))throw Error('图案传递标识无效。');const text=storage.getItem(key);if(!text)throw Error('传递数据不存在；请回到原工具重新发送，或使用候选 JSON。');if(new TextEncoder().encode(text).length>MAX_BYTES)throw Error('传递数据过大。');const p=JSON.parse(text);if(p.schema!=='fss-candidate-transfer'||p.version!==1||!Number.isFinite(p.createdAt)||now-p.createdAt>TTL||p.createdAt>now+60000)throw Error('传递数据无效或已超过 30 分钟。');const items=C.readPacket(p.geometry);storage.removeItem(key);return items;}
+const api={put,take,MAX_BYTES,TTL};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.FSSHandoff=api;
+})(typeof self!=='undefined'?self:globalThis);

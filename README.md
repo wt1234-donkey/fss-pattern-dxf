@@ -2,6 +2,18 @@
 
 浏览器内将二维 FSS 图案识别为毫米单位的闭合 CAD 轮廓。无需后端服务，图片不离开本机。黄色金属与蓝色介质可自动识别，也支持原图点击取色。
 
+## 三个独立工具
+
+| 工具 | 入口 | 用途 |
+|---|---|---|
+| 图片转 DXF | [打开](https://wt1234-donkey.github.io/fss-pattern-dxf/) | 取色识别、毫米标定、轮廓编辑及 CAD 导出 |
+| 拓扑工坊 v0.11 | [打开](https://wt1234-donkey.github.io/fss-pattern-dxf/topology/) | 图案生成、对称重建、拓扑变化、工程筛查和尺寸精调 |
+| 电磁响应分析台 v1.0 | [打开](https://wt1234-donkey.github.io/fss-pattern-dxf/response/) | 外部任务、曲线分析、离散角度/极化覆盖、组合目标与 Pareto 比较 |
+
+原拓扑工具中的外部响应、多工况评价和分析工作区管理已迁至 `response/`，不再加载在拓扑页面。几何候选可双向传递；跨工具操作打开新标签，保留原页尚未导出的曲线。旧版候选 JSON、结果工作区、单工况任务和任务计划可继续使用。分析数据仍须手动保存，刷新不会自动恢复曲线。
+
+详细说明：[拓扑工坊](TOPOLOGY.md) · [电磁响应分析台](RESPONSE.md)。工具不自动运行 CST。
+
 ## GitHub Pages
 
 此仓库根目录的 `index.html` 即完整网站。进入仓库 **Settings → Pages**，在 **Build and deployment** 中选择 **Deploy from a branch**，然后选择 **main / (root)** 并保存。页面网址通常为 `https://<账号>.github.io/<仓库名>/`。
